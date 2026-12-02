@@ -35,6 +35,18 @@ class ApiClient extends GetConnect {
           .reqToken(apiUsername, apiPassword, version: info.version);
       if (r.status.isOk && r.body is Map && r.body['success'] == true) {
         storage.write(kToken, r.body['token']);
+
+        // Simpan Base URL dinamis dari response jika ada
+        final dynamicUrl =
+            r.body['base_url'] ?? r.body['url'] ?? r.body['baseUrl'];
+        if (dynamicUrl != null && dynamicUrl.toString().trim().isNotEmpty) {
+          String newUrl = dynamicUrl.toString().trim();
+          if (newUrl.endsWith('/')) {
+            newUrl = newUrl.substring(0, newUrl.length - 1);
+          }
+          storage.write(kBaseUrl, newUrl);
+        }
+
         return null;
       }
       if (r.body is Map && r.body['message'] != null) {

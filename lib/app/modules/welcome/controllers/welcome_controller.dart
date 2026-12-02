@@ -50,6 +50,22 @@ class WelcomeController extends GetxController {
         var message = value.body['message'];
         if (success == true) {
           storage.write('token', value.body['token']);
+
+          // Simpan Base URL dinamis dari response jika ada
+          final dynamicUrl = value.body['base_url'] ??
+              value.body['url'] ??
+              value.body['baseUrl'];
+          if (dynamicUrl != null && dynamicUrl.toString().trim().isNotEmpty) {
+            String newUrl = dynamicUrl.toString().trim();
+            if (newUrl.endsWith('/')) {
+              newUrl = newUrl.substring(0, newUrl.length - 1);
+            }
+            storage.write(kBaseUrl, newUrl);
+            if (kDebugMode) {
+              print('Base URL diperbarui ke: $newUrl');
+            }
+          }
+
           storage.write(kSesionInstall, true);
           autoLogin();
         } else {

@@ -1,4 +1,5 @@
 const String kToken = 'token';
+const String kBaseUrl = 'base_url';
 const String kSesionAuth = 'sesion_auth';
 const String kSesionInstall = 'sesion_install';
 const String kLogin = 'login';

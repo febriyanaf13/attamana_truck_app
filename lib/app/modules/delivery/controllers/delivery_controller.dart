@@ -211,8 +211,25 @@ class DeliveryController extends GetxController {
 
   Future<void> getDetailDeliveryOrder(String id) async {
     isLoadingDetailDo.value = true;
+    // VERSI 59: kosongkan dulu supaya halaman detail tidak menampilkan data DO sebelumnya
+    detailDo.value = null;
     try {
-      detailDo.value = await repository.getDetailDeliveryOrder(id);
+      var d = await repository.getDetailDeliveryOrder(id);
+      if (d == null) {
+        // VERSI 59: id DO dari server terenkripsi & berubah setiap daftar dimuat ulang,
+        // sehingga id di daftar bisa sudah tidak ada di HP -> cari lewat nomor DO
+        ListDo? dariDaftar;
+        for (final e in [...listOnGoingDo, ...listDo]) {
+          if (e.id == id) {
+            dariDaftar = e;
+            break;
+          }
+        }
+        if (dariDaftar != null) {
+          d = await DeliveryOrderLocal().getByNoDeliv(dariDaftar.noDeliv) ?? dariDaftar;
+        }
+      }
+      detailDo.value = d;
     } catch (e) {
       if (kDebugMode) print(e);
     } finally {
@@ -225,11 +242,24 @@ class DeliveryController extends GetxController {
     pendingList.assignAll(result);
   }
 
-  Future<void> _segarkanSemua() async {
+  /// VERSI 59: [noDeliv] = DO yang baru diproses; data detail-nya ikut diperbarui dari HP
+  /// (dulu detailDo tidak pernah diperbarui sehingga halaman detail tetap menampilkan status lama).
+  Future<void> _segarkanSemua([String? noDeliv]) async {
     await getListOnGoingDeliveryOrder();
     await getListDeliveryOrder();
     historyC.getListHistoryDo();
     await getPendingData();
+    if (noDeliv != null && detailDo.value?.noDeliv == noDeliv) {
+      final baru = await DeliveryOrderLocal().getByNoDeliv(noDeliv);
+      if (baru != null) detailDo.value = baru;
+    }
+  }
+
+  /// VERSI 59: tutup halaman [namaRoute] (detail DO / daftar Scheduled) setelah langkah berhasil.
+  /// Dulu memakai Get.back(): bila masih ada snackbar tampil (mis. pesan "Berhasil" langkah sebelumnya,
+  /// tampil 5 detik), Get.back() hanya menutup snackbar sehingga halaman tetap terbuka dengan data lama.
+  void _tutupHalaman(String namaRoute) {
+    Get.until((route) => route.settings.name != namaRoute);
   }
 
   // ===================================================================================
@@ -429,8 +459,8 @@ class DeliveryController extends GetxController {
           }
           final h = await _prosesLangkah(
               d: d, langkah: 'pickup', statusTujuan: 'PICKUP');
-          await _segarkanSemua();
-          if (h.jenis != 'ditolak') Get.back();
+          await _segarkanSemua(d.noDeliv);
+          if (h.jenis != 'ditolak') _tutupHalaman(Routes.DELIVERY_SCHEDULED);
           _tampilkan(h);
           if (!selesai.isCompleted) selesai.complete(h.jenis != 'ditolak');
         } catch (e) {
@@ -476,7 +506,7 @@ class DeliveryController extends GetxController {
           final foto = await _simpanFoto(imageFileListPickup);
           final h = await _prosesLangkah(
               d: d, langkah: 'ongoing', statusTujuan: 'ON DELIVERY', foto: foto);
-          await _segarkanSemua();
+          await _segarkanSemua(d.noDeliv);
 
           if (h.jenis == 'ditolak') {
             controllerSlider.failure();
@@ -489,7 +519,7 @@ class DeliveryController extends GetxController {
           controllerSlider.success();
           await Future.delayed(const Duration(seconds: 1));
           controllerSlider.reset();
-          Get.back();
+          _tutupHalaman(Routes.DELIVERY);
           _tampilkan(h);
         } catch (e) {
           controllerSlider.failure();
@@ -581,7 +611,7 @@ class DeliveryController extends GetxController {
           if (h.jenis == 'offline') {
             await _simpanRiwayatOffline(d, nama, foto, antreSebelum);
           }
-          await _segarkanSemua();
+          await _segarkanSemua(d.noDeliv);
 
           if (h.jenis == 'ditolak') {
             controllerSlider.failure();
@@ -596,7 +626,7 @@ class DeliveryController extends GetxController {
           controllerSlider.success();
           await Future.delayed(const Duration(seconds: 1));
           controllerSlider.reset();
-          Get.back();
+          _tutupHalaman(Routes.DELIVERY);
           _tampilkan(h);
         } catch (e) {
           controllerSlider.failure();
