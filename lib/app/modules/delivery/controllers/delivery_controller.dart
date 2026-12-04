@@ -374,7 +374,11 @@ class DeliveryController extends GetxController {
 
     // tidak ada koneksi, atau gangguan sementara di server (VERSI 50.1: coba_lagi / HTTP 5xx)
     // -> simpan di antrean, dikirim ulang otomatis
-    if (ApiClient.gagalKoneksi(resp) || ApiClient.cobaLagi(resp)) {
+    // VERSI 69: juga bila token ditolak (sesi berakhir -> logout otomatis): langkah & foto driver
+    // tidak hilang, dikirim otomatis setelah login lagi
+    if (ApiClient.gagalKoneksi(resp) ||
+        ApiClient.cobaLagi(resp) ||
+        ApiClient.tokenBermasalah(resp)) {
       await _antrekan(d, langkah, isi);
       await DeliveryOrderLocal().updateStatus(
           noDeliv: d.noDeliv, status: statusTujuan, namaPenerima: nama);

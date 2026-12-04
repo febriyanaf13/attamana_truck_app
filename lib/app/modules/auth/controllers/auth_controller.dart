@@ -6,6 +6,7 @@ import 'package:get/get.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../../components/dialog/custom_dialog.dart';
+import '../../../data/api/api_client.dart';
 import '../../../data/models/user.dart';
 import '../../../routes/app_pages.dart';
 import '../../../style/colors.dart';
@@ -58,6 +59,14 @@ class AuthController extends GetxController {
   Future<void> onTapLogin() async {
     if (formKey.currentState!.validate()) {
       isLoadingLogin.toggle();
+      // VERSI 69: selalu minta token API baru sebelum login. Token lama bisa sudah kedaluwarsa
+      // atau sudah dihapus oleh logout otomatis (sesi berakhir).
+      final errToken = await ApiClient.mintaToken();
+      if (errToken != null) {
+        isLoadingLogin.toggle();
+        dialogWarning('Gagal', errToken);
+        return;
+      }
       AuthProvider()
           .postLogin(usernameController.text, passwordController.text,
               storage.read('token') ?? '') // VERSI 50: token terbaru

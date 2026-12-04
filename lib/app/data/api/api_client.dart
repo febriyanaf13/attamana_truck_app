@@ -5,14 +5,17 @@ import 'package:get/get.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path/path.dart' as p;
 
+import '../../components/dialog/custom_dialog.dart';
 import '../../modules/auth/providers/auth_provider.dart';
+import '../../routes/app_pages.dart';
 import '../../utils/constants.dart';
 import '../../utils/string_utils.dart';
 
 /// VERSI 50: dasar semua provider API.
 /// - token dibaca dari storage SETIAP request (dulu dibaca sekali saat provider dibuat,
 ///   sehingga token baru setelah splash / login tidak terpakai)
-/// - bila server menjawab token kedaluwarsa / tidak valid, token diminta ulang sekali lalu request diulang
+/// - VERSI 69: bila server menjawab token kedaluwarsa / tidak valid -> logout otomatis ke halaman login
+///   (dulu token diminta ulang diam-diam lalu request diulang, sehingga driver tidak pernah logout)
 /// - timeout 60 detik (default GetConnect 5 detik terlalu pendek untuk upload foto)
 class ApiClient extends GetConnect {
   ApiClient() : super(timeout: const Duration(seconds: 60));
@@ -58,27 +61,32 @@ class ApiClient extends GetConnect {
     }
   }
 
-  /// true bila jawaban server adalah penolakan middleware JWT
+  /// VERSI 69: status penolakan middleware JWT di server (App\Http\Middleware\JwtMiddleware),
+  /// dijawab HTTP 200 tanpa "success"
+  static const Set<String> _statusToken = {
+    'token is expired',
+    'token is invalid',
+    'authorization token not found',
+  };
+
+  /// true bila jawaban server adalah penolakan middleware JWT (atau HTTP 401)
   static bool tokenBermasalah(Response r) {
     if (r.statusCode == 401) return true;
     final b = r.body;
     if (b is Map && b['success'] == null && b['status'] is String) {
-      final s = b['status'].toString().toLowerCase();
-      return s.contains('token');
+      return _statusToken
+          .contains(b['status'].toString().trim().toLowerCase());
     }
     return false;
   }
 
-  /// jalankan request; bila token bermasalah -> minta token baru lalu ulangi sekali.
-  /// [buat] dipanggil ulang supaya body multipart dibuat baru (stream tidak bisa dikirim dua kali).
+  /// jalankan request; VERSI 69: bila token bermasalah -> logout otomatis (sekali, lihat [SesiBerakhir]).
+  /// Jawaban tetap dikembalikan ke pemanggil; data offline (antrean DO) tidak dihapus.
   Future<Response> jalankan(Future<Response> Function() buat) async {
-    var r = await buat();
+    final r = await buat();
     if (tokenBermasalah(r)) {
-      if (kDebugMode) print('token bermasalah (${r.body}), minta token baru');
-      final err = await mintaToken();
-      if (err == null) {
-        r = await buat();
-      }
+      if (kDebugMode) print('token bermasalah (${r.body}), logout otomatis');
+      SesiBerakhir.logoutOtomatis();
     }
     return r;
   }
@@ -146,5 +154,40 @@ class ApiClient extends GetConnect {
     if ((r.statusCode ?? 0) >= 500) return true;
     final b = r.body;
     return b is Map && b['coba_lagi'] == true;
+  }
+}
+
+/// VERSI 69: logout otomatis saat token API ditolak server (kedaluwarsa / tidak valid).
+/// Sama dengan tombol Sign Out di halaman Akun, tanpa konfirmasi. Antrean DO offline & data DO di HP
+/// TIDAK dihapus: dikirim otomatis setelah driver login lagi. Token notifikasi (FCM) dibiarkan terdaftar.
+class SesiBerakhir {
+  SesiBerakhir._();
+
+  /// cegah logout / pesan ganda saat beberapa request ditolak bersamaan (mis. muat daftar DO + sinkron)
+  static bool _sedangLogout = false;
+
+  static bool get _masihLogin => storage.read(kSesionAuth) == true;
+
+  static void logoutOtomatis() {
+    if (_sedangLogout || !_masihLogin) return;
+    _sedangLogout = true;
+
+    storage.remove(kLogin);
+    storage.write(kSesionAuth, false);
+    storage.remove(kToken);
+
+    // beri jeda sebentar supaya halaman yang sedang menerima jawaban selesai memproses,
+    // lalu semua halaman/dialog ditutup dan diarahkan ke login (sekali saja)
+    Future.delayed(const Duration(milliseconds: 400), () {
+      try {
+        Get.closeAllSnackbars();
+      } catch (_) {}
+      Get.offAllNamed(Routes.LOGIN);
+      Future.delayed(const Duration(milliseconds: 500), () {
+        _sedangLogout = false;
+        dialogWarning('Sesi Berakhir',
+            'Sesi login Anda sudah habis. Silakan login kembali.');
+      });
+    });
   }
 }
